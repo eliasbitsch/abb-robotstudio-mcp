@@ -27,7 +27,7 @@ npm test
 - **Versions.** `package.json` and `addin/RobotStudioBridge.rsaddin` carry the same version. Maintainers
   raise it at release time.
 
-Small, focused pull requests are easiest to review. For a large change, open an issue first.
+Pull requests of any size are welcome. Smaller ones just get reviewed faster.
 
 ## Safety
 
