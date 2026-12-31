@@ -1,10 +1,15 @@
 {
   "name": "abb-robotstudio-mcp",
-  "version": "3.0.1",
+  "version": "3.0.2",
   "description": "MCP server for ABB robots: RobotStudio and the PC SDK through a RobotStudio add-in (rs_* tools), and Robot Web Services 1.0/2.0 on IRC5 and OmniCore controllers (rws_* tools)",
   "type": "module",
   "main": "dist/index.js",
   "bin": "dist/index.js",
+  "files": ["dist", "CHANGELOG.md"],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/eliasbitsch/abb-robotstudio-mcp.git"
+  },
   "engines": {
     "node": ">=20"
   },

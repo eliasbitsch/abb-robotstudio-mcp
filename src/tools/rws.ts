@@ -9,7 +9,7 @@ import { z } from "zod";
 import { ToolError } from "../errors.js";
 import type { RwsClient } from "../rws-client.js";
 import {
-  compareModuleText, fileServicePath, firstNonAscii, firstSpan, hasEndModule, looksLikeText, parseItems, parseModuleHeader,
+  compareModuleText, decodeBase64, fileServicePath, firstNonAscii, firstSpan, hasEndModule, looksLikeText, parseItems, parseModuleHeader,
   type RwsItem,
 } from "../rws-parse.js";
 import { defineTool, READ, SAFE_ACTION, WRITE, WRITE_IDEMPOTENT } from "./common.js";
@@ -348,17 +348,24 @@ export function registerRwsTools(server: McpServer, rws: RwsClient): void {
       } catch (e: any) {
         failure = `the controller refused the module: ${e.message}`;
       }
+      // The new module is loaded from here on: a check that cannot be completed must take the
+      // same recovery path as a failed one, or an unverified module would stay on the controller.
+      let cmp: ReturnType<typeof compareModuleText> | undefined;
       if (!failure) {
-        const errors = await programErrorsSince(mark, task);
-        const stateAfter = await taskState(task);
-        if (errors.length > 0 || (!broken(stateBefore) && broken(stateAfter))) {
-          controllerErrors = errors;
-          failure = `the controller reported errors in it (task ${task} is now in state '${stateAfter}')`;
+        try {
+          const errors = await programErrorsSince(mark, task);
+          const stateAfter = await taskState(task);
+          if (errors.length > 0 || (!broken(stateBefore) && broken(stateAfter))) {
+            controllerErrors = errors;
+            failure = `the controller reported errors in it (task ${task} is now in state '${stateAfter}')`;
+          } else {
+            cmp = compareModuleText(code, (await moduleText(task, module)).text);
+          }
+        } catch (e: any) {
+          failure = `it was loaded but could not be verified: ${e.message}`;
         }
       }
-      if (!failure) {
-        const stored = (await moduleText(task, module)).text;
-        const cmp = compareModuleText(code, stored);
+      if (!failure && cmp) {
         if (cmp.equal)
           return {
             task, module, result: existed ? "replaced" : "added", length: code.length, verified: true,
@@ -371,7 +378,14 @@ export function registerRwsTools(server: McpServer, rws: RwsClient): void {
       let outcome: string;
       if (!restore) outcome = "The module was left as the controller has it (on_error=keep).";
       else if (backup !== undefined) {
-        try { await upload(backup); await loadModuleFile(task, `$home/${file}`); outcome = "The previous version was restored."; }
+        try {
+          await upload(backup);
+          await loadModuleFile(task, `$home/${file}`);
+          // RWS can answer 2xx for a load that failed, so read the module back before saying so.
+          if (!compareModuleText(backup, (await moduleText(task, module)).text).equal)
+            throw new ToolError("the module read back differs from the backup");
+          outcome = "The previous version was restored.";
+        }
         catch (e: any) { outcome = `RESTORING THE PREVIOUS VERSION FAILED (${e.message}); check the program.`; }
       } else {
         try {
@@ -581,7 +595,7 @@ export function registerRwsTools(server: McpServer, rws: RwsClient): void {
     description: "Create or overwrite a file on the controller. `content` is text (UTF-8) unless encoding='base64'. The directory must exist.",
     input: { path: z.string().min(1), content: z.string(), encoding: z.enum(["utf8", "base64"]).optional() }, hints: WRITE,
   }, async ({ path, content, encoding }) => {
-    const bytes = encoding === "base64" ? Buffer.from(content, "base64") : Buffer.from(content, "utf8");
+    const bytes = encoding === "base64" ? decodeBase64(content) : Buffer.from(content, "utf8");
     if (bytes.length > MAX_FILE_BYTES) throw new ToolError(`The content is ${bytes.length} bytes; the limit here is ${MAX_FILE_BYTES}.`);
     await putFile(path, bytes);
     return { path, written: bytes.length };

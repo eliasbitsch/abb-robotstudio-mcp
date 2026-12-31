@@ -368,10 +368,13 @@ sections.program = async ({ rs, rws6, rws7 }) => {
       await call(rs, "rs_delete_module", { controller: c, task: t, module: "MCP_LIVE_RUN" });
       await ok(rs, "rs_write_module", { controller: c, task: t, module: "MCP_LIVE_RUN", code: loop }, `load the loop routine into ${t}`);
       const pp = await ok(rs, "rs_set_program_pointer", { controller: c, task: t, module: "MCP_LIVE_RUN", routine: "mcp_live_loop" }, `PP to the loop in ${t}`);
-      check("program pointer reported at the routine", pp.json?.routine === "mcp_live_loop", pp.text);
+      // Never start anything unless every task points at the loop: a start would run the station's own program.
+      if (!check("program pointer reported at the routine", pp.json?.routine === "mcp_live_loop", pp.text))
+        throw new Error(`refusing to start RAPID on ${c}: ${t} does not point at the test loop`);
     }
     await err(rs, "rs_set_program_pointer", { controller: c, task: TASK, module: "MCP_LIVE_RUN", routine: "no_such_routine" }, /Could not set the program pointer/, "PP to a missing routine refused");
-    await ok(rs, "rs_set_program_pointer", { controller: c, task: TASK, module: "MCP_LIVE_RUN", routine: "mcp_live_loop" }, "PP back to the loop");
+    const back = await ok(rs, "rs_set_program_pointer", { controller: c, task: TASK, module: "MCP_LIVE_RUN", routine: "mcp_live_loop" }, "PP back to the loop");
+    if (back.isError) throw new Error(`refusing to start RAPID on ${c}: ${TASK} does not point at the test loop`);
     const start = await ok(rs, "rs_start_program", { controller: c });
     check("rs start: running", start.json?.rapidExecution === "Running", start.text);
     await sleep(1500);
@@ -738,7 +741,15 @@ sections.restart = async ({ rs, rws7 }) => {
   // P-start on the RW7 VC, then put the unloaded program modules back.
   const saved = {};
   for (const t of ["T_ROB1", "T_ROB2"]) saved[t] = (await call(rs, "rs_read_module", { controller: RW7, task: t, module: "MainModule" })).json?.text;
-  check("MainModule saved from both tasks before the P-start", Object.values(saved).every((x) => typeof x === "string" && x.length > 1000));
+  // The P-start unloads every program module, so do not send it without a backup of MainModule.
+  if (!check("MainModule saved from both tasks before the P-start", Object.values(saved).every((x) => typeof x === "string" && x.length > 1000)))
+    throw new Error("refusing the P-start: MainModule could not be saved from both tasks");
+  for (const t of ["T_ROB1", "T_ROB2"]) {
+    const loaded = (await call(rs, "rs_get_modules", { controller: RW7, task: t })).json?.modules;
+    const others = loaded?.filter((m) => !m.system && m.name !== "MainModule" && !m.name.startsWith("MCP_LIVE_")).map((m) => m.name);
+    if (!check(`${t} holds no other program module the P-start would discard`, others?.length === 0, JSON.stringify(others)))
+      throw new Error(`refusing the P-start: ${t} has program modules this suite does not save`);
+  }
   const p = await ok(rs, "rs_restart_controller", { controller: RW7, mode: "reset_rapid" }, "RW7: reset RAPID (P-start)");
   const mods = (await call(rs, "rs_get_modules", { controller: RW7, task: "T_ROB1" })).json?.modules ?? [];
   check("P-start unloaded the program modules", !mods.some((m) => m.name === "MainModule"), JSON.stringify(mods) + " " + p.text);
