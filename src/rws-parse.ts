@@ -164,19 +164,38 @@ export function codeHint(code: string | undefined): string | undefined {
 
 export function parseDigestChallenge(header: string): Record<string, string> {
   const out: Record<string, string> = {};
-  // Consume whole words even without an assignment (including the Digest scheme).
-  const key = /[A-Za-z0-9_-]+/g;
-  const equals = /\s*=\s*/y;
-  const value = /"((?:[^"\\]|\\.)*)"|(?!")([^,\s]*)/y;
-  let match: RegExpExecArray | null;
-  while ((match = key.exec(header)) !== null) {
-    equals.lastIndex = key.lastIndex;
-    if (!equals.test(header)) continue;
-    value.lastIndex = equals.lastIndex;
-    const part = value.exec(header);
-    if (!part) break; // Unterminated quoted value.
-    out[match[0].toLowerCase()] = (part[1] !== undefined ? part[1].replace(/\\(.)/g, "$1") : part[2]).trim();
-    key.lastIndex = value.lastIndex;
+  const isKey = (c: string) => c === "-" || c === "_" || (c >= "0" && c <= "9")
+    || (c >= "A" && c <= "Z") || (c >= "a" && c <= "z");
+  let i = 0;
+  while (i < header.length) {
+    if (!isKey(header[i])) {
+      i++;
+      continue;
+    }
+    const start = i;
+    while (i < header.length && isKey(header[i])) i++;
+    const key = header.slice(start, i).toLowerCase();
+    while (header[i]?.trim() === "") i++;
+    if (header[i] !== "=") continue;
+    i++;
+    while (header[i]?.trim() === "") i++;
+
+    let value = "";
+    if (header[i] === '"') {
+      i++;
+      while (i < header.length && header[i] !== '"') {
+        if (header[i] === "\\") {
+          i++;
+          if (i === header.length || "\r\n\u2028\u2029".includes(header[i])) return out;
+        }
+        value += header[i++];
+      }
+      if (i === header.length) break;
+      i++;
+    } else {
+      while (i < header.length && header[i] !== "," && header[i].trim()) value += header[i++];
+    }
+    out[key] = value.trim();
   }
   return out;
 }
