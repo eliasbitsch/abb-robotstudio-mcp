@@ -24,7 +24,24 @@ function attr(attrs: string, name: string): string | undefined {
 }
 
 function stripTags(s: string): string {
-  return s.replace(/<[^>]*>/g, "");
+  // Consume an unfinished tail once, keeping it as text.
+  return s.replace(/<[^>]*(?:>|$)/g, (tag) => tag.endsWith(">") ? "" : tag);
+}
+
+// A missing delimiter rules out all later matches too. Stop instead of retrying
+// the same suffix for every opening tag.
+function* elements(html: string, tag: "li" | "span") {
+  const open = new RegExp(`<${tag}\\b`, "gi");
+  const close = new RegExp(`</${tag}>`, "gi");
+  while (open.test(html)) {
+    const end = html.indexOf(">", open.lastIndex);
+    if (end < 0) return;
+    close.lastIndex = end + 1;
+    const match = close.exec(html);
+    if (!match) return;
+    yield { attrs: html.slice(open.lastIndex, end), body: html.slice(end + 1, match.index) };
+    open.lastIndex = close.lastIndex;
+  }
 }
 
 export interface RwsItem {
@@ -39,19 +56,15 @@ export interface RwsItem {
 // item lacks one of them.
 export function parseItems(html: string, liClass?: string): RwsItem[] {
   const items: RwsItem[] = [];
-  const liRe = /<li\b([^>]*)>([\s\S]*?)<\/li>/gi;
-  let m: RegExpExecArray | null;
-  while ((m = liRe.exec(html)) !== null) {
-    const cls = attr(m[1], "class") ?? "";
+  for (const { attrs, body } of elements(html, "li")) {
+    const cls = attr(attrs, "class") ?? "";
     if (liClass && cls !== liClass) continue;
     const fields: Record<string, string> = {};
-    const spanRe = /<span\b([^>]*)>([\s\S]*?)<\/span>/gi;
-    let s: RegExpExecArray | null;
-    while ((s = spanRe.exec(m[2])) !== null) {
-      const key = attr(s[1], "class");
-      if (key && !(key in fields)) fields[key] = decodeEntities(stripTags(s[2])).trim();
+    for (const span of elements(body, "span")) {
+      const key = attr(span.attrs, "class");
+      if (key && !(key in fields)) fields[key] = decodeEntities(stripTags(span.body)).trim();
     }
-    items.push({ cls, title: attr(m[1], "title") ?? "", fields });
+    items.push({ cls, title: attr(attrs, "title") ?? "", fields });
   }
   return items;
 }
@@ -151,11 +164,19 @@ export function codeHint(code: string | undefined): string | undefined {
 
 export function parseDigestChallenge(header: string): Record<string, string> {
   const out: Record<string, string> = {};
-  const body = header.replace(/^\s*Digest\s+/i, "");
-  const re = /([A-Za-z0-9_-]+)\s*=\s*(?:"((?:[^"\\]|\\.)*)"|([^,\s]*))/g;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(body)) !== null) {
-    out[m[1].toLowerCase()] = (m[2] !== undefined ? m[2].replace(/\\(.)/g, "$1") : m[3] ?? "").trim();
+  // Consume whole words even without an assignment (including the Digest scheme).
+  const key = /[A-Za-z0-9_-]+/g;
+  const equals = /\s*=\s*/y;
+  const value = /"((?:[^"\\]|\\.)*)"|(?!")([^,\s]*)/y;
+  let match: RegExpExecArray | null;
+  while ((match = key.exec(header)) !== null) {
+    equals.lastIndex = key.lastIndex;
+    if (!equals.test(header)) continue;
+    value.lastIndex = equals.lastIndex;
+    const part = value.exec(header);
+    if (!part) break; // Unterminated quoted value.
+    out[match[0].toLowerCase()] = (part[1] !== undefined ? part[1].replace(/\\(.)/g, "$1") : part[2]).trim();
+    key.lastIndex = value.lastIndex;
   }
   return out;
 }
