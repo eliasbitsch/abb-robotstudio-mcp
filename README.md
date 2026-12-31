@@ -1,24 +1,44 @@
 # ABB RobotStudio MCP
 
-A [Model Context Protocol](https://modelcontextprotocol.io) server for ABB robots and ABB RobotStudio.
-It exposes 71 tools in two families:
+[![CI](https://github.com/eliasbitsch/abb-robotstudio-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/eliasbitsch/abb-robotstudio-mcp/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Node.js 20+](https://img.shields.io/badge/node-20%2B-339933.svg)](https://nodejs.org)
 
-- **`rs_*` (43 tools)** go through **RobotStudioBridge**, a small RobotStudio add-in that serves a local
-  HTTP API from inside RobotStudio. They cover the open station (objects, paths, targets,
-  collisions, simulation) and, through ABB's PC SDK, **any controller RobotStudio's PC SDK can
-  reach**: a station's virtual controller, another virtual controller, or a real IRC5 or
-  OmniCore on the network. Targeting is covered under *Choosing a controller*.
-- **`rws_*` (28 tools)** talk **Robot Web Services** (REST) straight to one controller, with no
-  RobotStudio needed. RWS 1.0 (IRC5, RobotWare 6) and RWS 2.0 (OmniCore, RobotWare 7) are detected
-  and handled automatically.
+Let an AI assistant work with ABB robots. This [Model Context Protocol](https://modelcontextprotocol.io)
+server gives any MCP client 71 tools for **ABB RobotStudio** and for **IRC5 and OmniCore controllers**,
+virtual or real: read and write RAPID, move the program pointer, check collisions, read positions
+and event logs, switch I/O, change configuration.
 
-Both families can read and change controller state: RAPID programs and variables, I/O,
-configuration, motors, program execution and files. Read **Safety** below before pointing either
-family at a real robot.
+> [!WARNING]
+> These tools move real robots when pointed at real controllers: `rws_set_motors`,
+> `rs_start_program`, module and variable writes, I/O writes and configuration loads can all
+> change what a robot does. Use a virtual controller for development, keep a person with an
+> e-stop at any real cell, and prefer a client that asks before running tools marked destructive.
 
-This release was verified end to end against RobotStudio 2025.5 virtual controllers running
+![Architecture: rs_* tools go through RobotStudio and the PC SDK, rws_* tools talk Robot Web Services directly to a controller](docs/architecture.svg)
+
+| | `rs_*` (43 tools) | `rws_*` (28 tools) |
+|---|---|---|
+| Goes through | RobotStudioBridge, an add-in inside RobotStudio, and ABB's PC SDK | Robot Web Services, straight to the controller |
+| Needs RobotStudio | yes | no |
+| Reaches | the open station and any controller the PC SDK can find | the one controller in `ABB_RWS_URL` |
+| Controllers | IRC5 (RobotWare 6) and OmniCore (RobotWare 7) | the same; RWS 1.0 or 2.0 is detected automatically |
+
+**Things you can ask for**
+
+- "Which controllers are in this station, and is any of them real?"
+- "Read `MainModule` from T_ROB1 and explain what it does."
+- "The robot stopped. Look at the event log and tell me why."
+- "Check the station for collisions."
+
+**Contents:** [Install](#install) · [Configure](#configure-your-mcp-client) · [Choosing a controller](#choosing-a-controller-rs_) · [Tools](#tools) · [Security](#security) · [Development](#development) · [Controller notes](docs/controllers.md) · [Changelog](CHANGELOG.md)
+
+## Status
+
+Version 3.0.1 was verified end to end against RobotStudio 2025.5 virtual controllers running
 RobotWare 6.16 (IRC5) and 7.21 (OmniCore). The PC SDK and RWS calls are the ones real controllers
-use, but this release has not been run against physical hardware.
+use, but that release has not been run against physical hardware. What changed since is in the
+[changelog](CHANGELOG.md).
 
 ## Install
 
@@ -41,7 +61,7 @@ Install the distribution package. It installs per user, with no administrator ri
 2. In RobotStudio: **Add-Ins** tab, **Install Package**, then pick the `.rspak`.
 3. Restart RobotStudio. The add-in starts with RobotStudio and listens on `http://localhost:58080`.
 
-Upgrading from 2.x: remove the old add-in first (uninstall its package, or delete its folder under
+Upgrading from 1.x or 2.x: remove the old add-in first (uninstall its package, or delete its folder under
 `Common Files\ABB\RobotStudio\Addins`). The add-in id changed in 3.0, so both would load and
 compete for the port.
 
@@ -159,7 +179,7 @@ Every tool is annotated read-only or destructive, so a client can gate or confir
 On connect the server also sends its operating notes (the MCP `instructions` field), which most
 clients pass to whatever drives the tools. They cover what no single tool description can: which
 family to use, how to pick a controller, confirming before acting on a real controller, the safe
-order of operations, and the controller behaviour below that is easy to misread. The text is in
+order of operations, and the [controller behaviour](docs/controllers.md) that is easy to misread. The text is in
 [src/instructions.ts](src/instructions.ts).
 
 ### How module writes behave
@@ -167,6 +187,17 @@ order of operations, and the controller behaviour below that is easy to misread.
 `rs_write_module` and `rws_write_module` take the **whole** module (`MODULE <name> ... ENDMODULE`),
 which must declare the name given in `module`. The task must be stopped. Both write the text as
 a file and load it, so size is no limit. Then they check the result:
+
+```mermaid
+flowchart LR
+    A[Whole module] --> B{RAPID stopped,<br/>name and text valid?}
+    B -- no --> R[Refused,<br/>nothing changed]
+    B -- yes --> C[Back up the<br/>current version]
+    C --> D[Load the<br/>new version]
+    D --> E{Controller<br/>reports errors?}
+    E -- no --> F[Done]
+    E -- yes --> G[Restore the backup,<br/>return the messages]
+```
 
 - `rs_write_module` asks the controller to check the program and compares its errors before and after the load.
 - `rws_write_module` reads the controller's program event log and the task's state, because RWS
@@ -178,45 +209,7 @@ the controller's own messages are returned. Pass `on_error: "keep"` to leave the
 loaded instead. RobotWare 6 refuses any non-ASCII character in a module, comments included; the
 tools report the first one's line and column before sending anything.
 
-## Controllers: things worth knowing
-
-- **Modes and mastership.** Remote motors-on and program start need AUTO mode. Writes need
-  mastership, which the tools take and release around each call. The FlexPendant, an open
-  RobotStudio RAPID editor or another client can hold it, and in manual mode the FlexPendant has
-  to grant write access. The error says which of these applies.
-- **I/O access.** A signal's Access Level decides whether remote clients may write it. Refusals
-  come back as the controller's own message, e.g. *rejected by the controller safety access
-  restriction mechanism*.
-- **RWS sessions.** A controller allows 70 RWS sessions, and an OmniCore allows 5 per client IP.
-  The server keeps one session, re-authenticates once for a whole burst when it expires, and
-  logs out on shutdown.
-- **Event logs.** `rs_event_log` and `rws_event_log` read the same log, share sequence numbers and
-  give the same ABB event codes (`50027`, `40160`...). Category (domain) 0, common, holds every
-  category except internal (10); 9 is safety.
-- **RWS quirks the tools already handle.** Paged lists (signals, event log, directories) are
-  followed to the end. OmniCore's event log is read newest-first, working around RobotWare 7.21's
-  broken newest-first paging link. A stop followed straight away by a program-pointer reset or a
-  start gets a brief "busy" answer from the controller, which is retried.
-
-### Virtual controllers
-
-- **A latched guard stop** (for instance `50027` from the controller's velocity projection) is not
-  cleared by motors-on. `rs_clear_guardstop` does what an operator does at the pendant: press
-  and release the e-stop, wait for the safety system to settle, then motors-on. It refuses a
-  controller that is not stopped unless `force: true`.
-- **RobotWare 6 virtual controllers reset their virtual panel whenever a PC SDK client
-  connects.** A pressed virtual e-stop, from `rs_set_estop` or from RobotStudio's control panel,
-  is released by the next `rs_*` call to that controller. It lands in EmergencyStopReset with
-  the motors off. RobotWare 7 keeps the press.
-- **Remote RWS access.** A virtual controller accepts RWS only from localhost by default; allow
-  other hosts in its RWS settings. `rs_*` needs no RWS at all.
-
-## Safety
-
-These tools move real robots when pointed at real controllers: `rws_set_motors`,
-`rs_start_program`, module and variable writes, I/O writes and configuration loads can all
-change what a robot does. Use a virtual controller for development, keep a person with an
-e-stop at any real cell, and prefer a client that asks before running tools marked destructive.
+## Security
 
 The add-in listens on `localhost` only. Every endpoint except `/ping` requires the
 `X-RobotStudioBridge-Client` header and refuses requests carrying an `Origin` header. Every action is
@@ -238,6 +231,22 @@ one RobotWare 7 virtual controller. See the file's header for names, ports and s
 refuses to run unless every target reports itself as virtual. It changes controller state
 (motors, execution, test modules, I/O, configuration, restarts) and puts back what it changes.
 
+## Contributing
+
+Bug reports, fixes and results from real cells are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md).
+Please report security problems privately, as described in [SECURITY.md](SECURITY.md).
+
+## Background and credits
+
+This server began as a side product of [MetaMove](https://github.com/eliasbitsch/MetaMove), a
+mixed-reality teleoperation project, during a few lab sessions with an ABB GoFa.
+
+Version 3 is the work of [Jon Sands (@Fohdeesha)](https://github.com/Fohdeesha), who reworked the add-in
+and the server, added OmniCore support and built the live test suite. Thank you!
+
 ## License
 
-MIT, see [LICENSE](LICENSE).
+[MIT](LICENSE).
+
+This is an independent project. It is not affiliated with, endorsed by or supported by ABB. ABB,
+RobotStudio, RobotWare, IRC5, OmniCore and GoFa are names or trademarks of ABB.
