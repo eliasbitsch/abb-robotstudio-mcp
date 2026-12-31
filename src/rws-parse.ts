@@ -24,7 +24,24 @@ function attr(attrs: string, name: string): string | undefined {
 }
 
 function stripTags(s: string): string {
-  return s.replace(/<[^>]*>/g, "");
+  // Consume an unfinished tail once, keeping it as text.
+  return s.replace(/<[^>]*(?:>|$)/g, (tag) => tag.endsWith(">") ? "" : tag);
+}
+
+// A missing delimiter rules out all later matches too. Stop instead of retrying
+// the same suffix for every opening tag.
+function* elements(html: string, tag: "li" | "span") {
+  const open = new RegExp(`<${tag}\\b`, "gi");
+  const close = new RegExp(`</${tag}>`, "gi");
+  while (open.test(html)) {
+    const end = html.indexOf(">", open.lastIndex);
+    if (end < 0) return;
+    close.lastIndex = end + 1;
+    const match = close.exec(html);
+    if (!match) return;
+    yield { attrs: html.slice(open.lastIndex, end), body: html.slice(end + 1, match.index) };
+    open.lastIndex = close.lastIndex;
+  }
 }
 
 export interface RwsItem {
@@ -39,19 +56,15 @@ export interface RwsItem {
 // item lacks one of them.
 export function parseItems(html: string, liClass?: string): RwsItem[] {
   const items: RwsItem[] = [];
-  const liRe = /<li\b([^>]*)>([\s\S]*?)<\/li>/gi;
-  let m: RegExpExecArray | null;
-  while ((m = liRe.exec(html)) !== null) {
-    const cls = attr(m[1], "class") ?? "";
+  for (const { attrs, body } of elements(html, "li")) {
+    const cls = attr(attrs, "class") ?? "";
     if (liClass && cls !== liClass) continue;
     const fields: Record<string, string> = {};
-    const spanRe = /<span\b([^>]*)>([\s\S]*?)<\/span>/gi;
-    let s: RegExpExecArray | null;
-    while ((s = spanRe.exec(m[2])) !== null) {
-      const key = attr(s[1], "class");
-      if (key && !(key in fields)) fields[key] = decodeEntities(stripTags(s[2])).trim();
+    for (const span of elements(body, "span")) {
+      const key = attr(span.attrs, "class");
+      if (key && !(key in fields)) fields[key] = decodeEntities(stripTags(span.body)).trim();
     }
-    items.push({ cls, title: attr(m[1], "title") ?? "", fields });
+    items.push({ cls, title: attr(attrs, "title") ?? "", fields });
   }
   return items;
 }
@@ -151,11 +164,38 @@ export function codeHint(code: string | undefined): string | undefined {
 
 export function parseDigestChallenge(header: string): Record<string, string> {
   const out: Record<string, string> = {};
-  const body = header.replace(/^\s*Digest\s+/i, "");
-  const re = /([A-Za-z0-9_-]+)\s*=\s*(?:"((?:[^"\\]|\\.)*)"|([^,\s]*))/g;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(body)) !== null) {
-    out[m[1].toLowerCase()] = (m[2] !== undefined ? m[2].replace(/\\(.)/g, "$1") : m[3] ?? "").trim();
+  const isKey = (c: string) => c === "-" || c === "_" || (c >= "0" && c <= "9")
+    || (c >= "A" && c <= "Z") || (c >= "a" && c <= "z");
+  let i = 0;
+  while (i < header.length) {
+    if (!isKey(header[i])) {
+      i++;
+      continue;
+    }
+    const start = i;
+    while (i < header.length && isKey(header[i])) i++;
+    const key = header.slice(start, i).toLowerCase();
+    while (header[i]?.trim() === "") i++;
+    if (header[i] !== "=") continue;
+    i++;
+    while (header[i]?.trim() === "") i++;
+
+    let value = "";
+    if (header[i] === '"') {
+      i++;
+      while (i < header.length && header[i] !== '"') {
+        if (header[i] === "\\") {
+          i++;
+          if (i === header.length || "\r\n\u2028\u2029".includes(header[i])) return out;
+        }
+        value += header[i++];
+      }
+      if (i === header.length) break;
+      i++;
+    } else {
+      while (i < header.length && header[i] !== "," && header[i].trim()) value += header[i++];
+    }
+    out[key] = value.trim();
   }
   return out;
 }

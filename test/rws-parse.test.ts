@@ -124,6 +124,40 @@ test("firstSpan and entities", () => {
   assert.equal(decodeEntities("&lt;a&gt; &amp;amp; &#65;&#x42; &bogus;"), "<a> &amp; AB &bogus;");
 });
 
+test("Digest: mixed case, whitespace, tokens and quoted commas", () => {
+  assert.deepEqual(parseDigestChallenge(' \tdIgEsT\tRealm = " lab, west ", QOP="auth,auth-int", Algorithm\t=\tMD5-sess, X_id=abc=='), {
+    realm: "lab, west", qop: "auth,auth-int", algorithm: "MD5-sess", x_id: "abc==",
+  });
+});
+
+test("Digest: escaped quotes and backslashes stay inside the value", () => {
+  assert.deepEqual(parseDigestChallenge('Digest realm="a\\",b\\\\c", nonce="n", opaque=""'), {
+    realm: 'a",b\\c', nonce: "n", opaque: "",
+  });
+});
+
+test("Digest: skip missing assignments and discard an unfinished quoted value", () => {
+  assert.deepEqual(parseDigestChallenge('Digest broken, nonce=n, realm="unfinished, qop=auth\\'), { nonce: "n" });
+});
+
+test("Digest: long malformed headers finish quickly", () => {
+  const start = performance.now();
+  assert.deepEqual(parseDigestChallenge("a".repeat(100_000)), {});
+  assert.deepEqual(parseDigestChallenge(" ".repeat(100_000) + "Digest nonce=n"), { nonce: "n" });
+  assert.deepEqual(parseDigestChallenge('Digest realm="' + "\\".repeat(100_000)), {});
+  assert.ok(performance.now() - start < 500);
+});
+
+test("parseItems: missing tag delimiters finish quickly and preserve unfinished text", () => {
+  const text = "<".repeat(100_000);
+  const start = performance.now();
+  assert.deepEqual(parseItems("<li>".repeat(25_000)), []);
+  assert.deepEqual(parseItems("<li ".repeat(25_000)), []);
+  assert.deepEqual(parseItems("<li>" + "<span>".repeat(16_667) + "</li>")[0].fields, {});
+  assert.equal(parseItems('<li><span class="v"><b>ok</b>' + text + "</span></li>")[0].fields.v, "ok" + text);
+  assert.ok(performance.now() - start < 500);
+});
+
 test("Digest: RFC 2617 known answer", () => {
   const ch = parseDigestChallenge('Digest realm="testrealm@host.com", qop="auth,auth-int", nonce="dcd98b7102dd2f0e8b11d0f600bfb0c093", opaque="5ccc069c403ebaf9f0171e9517f40e41"');
   assert.equal(ch.realm, "testrealm@host.com");
