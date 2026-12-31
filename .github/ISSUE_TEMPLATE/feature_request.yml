@@ -1,0 +1,15 @@
+name: Feature request
+description: A missing tool or option
+labels: [enhancement]
+body:
+  - type: textarea
+    id: task
+    attributes:
+      label: What are you trying to do?
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would help?
+      description: If you know it, name the RWS resource or PC SDK call.

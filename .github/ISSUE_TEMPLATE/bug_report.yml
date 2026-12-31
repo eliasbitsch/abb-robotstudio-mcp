@@ -1,0 +1,41 @@
+name: Bug report
+description: A tool fails, or does something other than it says
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Please remove IP addresses, system names and passwords before posting.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: call
+    attributes:
+      label: Tool call and error
+      description: The tool name, its arguments and the full error text.
+      render: text
+    validations:
+      required: true
+  - type: dropdown
+    id: controller
+    attributes:
+      label: Controller
+      options:
+        - IRC5, virtual
+        - IRC5, real
+        - OmniCore, virtual
+        - OmniCore, real
+        - None (server or add-in only)
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: RobotWare, RobotStudio, this server (package.json) and Node.js
+      placeholder: RobotWare 7.21, RobotStudio 2025.5, server 3.0.2, Node 22
+    validations:
+      required: true

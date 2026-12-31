@@ -358,10 +358,14 @@ namespace RobotStudioBridge
                         // CheckProgram needs RAPID mastership too (measured: C004841D without it).
                         var before = new HashSet<string>(task.CheckProgram().Errors.Select(ErrorKey));
                         bool ok = Busy(() => task.LoadModuleFromFile(tmp.CtrlPath(file), RapidLoadMode.Replace));
-                        var newErrors = task.CheckProgram().Errors.Where(e => !before.Contains(ErrorKey(e))).ToList();
+                        // An error in the module just written always counts, even at a position that
+                        // had one before: the old and the new version can be broken on the same line.
+                        var newErrors = task.CheckProgram().Errors.Where(e =>
+                            string.Equals(e.ModuleName, modName, StringComparison.OrdinalIgnoreCase) ||
+                            !before.Contains(ErrorKey(e))).ToList();
                         // LoadModuleFromFile returns false whenever the PROGRAM has errors, including
                         // ones that were already there in other modules (measured), so success is
-                        // judged by the errors this load added.
+                        // judged by the errors in this module and the ones this load added.
                         if (newErrors.Count == 0 && (ok || before.Count > 0))
                             return new
                             {

@@ -2,6 +2,7 @@
 // Digest and small text utilities. Nothing here does I/O, so all of it is unit-tested.
 
 import { createHash } from "node:crypto";
+import { ToolError } from "./errors.js";
 
 const NAMED_ENTITIES: Record<string, string> = {
   quot: '"', apos: "'", lt: "<", gt: ">", amp: "&", nbsp: String.fromCharCode(160),
@@ -275,6 +276,15 @@ export function fileServicePath(path: string): string {
   const head = segments[0].match(/^\$([A-Za-z]+)$/);
   if (head) segments[0] = "$" + head[1].toLowerCase();
   return "/fileservice/" + segments.map((s) => encodeURIComponent(s)).join("/");
+}
+
+// Buffer.from(s, "base64") skips whatever it does not understand, so a damaged payload would
+// quietly become a shorter file. Whitespace (line-wrapped base64) is fine; anything else is not.
+export function decodeBase64(s: string): Buffer {
+  const packed = s.replace(/\s+/g, "");
+  if (packed.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(packed))
+    throw new ToolError("`content` is not valid base64 (standard alphabet, padded); nothing was written.");
+  return Buffer.from(packed, "base64");
 }
 
 // Does this byte buffer look like text we can safely hand back as a string?

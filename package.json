@@ -1,17 +1,22 @@
 {
   "name": "abb-robotstudio-mcp",
-  "version": "3.0.1",
+  "version": "3.0.2",
   "description": "MCP server for ABB robots: RobotStudio and the PC SDK through a RobotStudio add-in (rs_* tools), and Robot Web Services 1.0/2.0 on IRC5 and OmniCore controllers (rws_* tools)",
   "type": "module",
   "main": "dist/index.js",
   "bin": "dist/index.js",
+  "files": ["dist", "CHANGELOG.md"],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/eliasbitsch/abb-robotstudio-mcp.git"
+  },
   "engines": {
     "node": ">=20"
   },
   "scripts": {
     "build": "tsc",
     "start": "node dist/index.js",
-    "test": "tsc -p tsconfig.test.json && node --test \"build-test/test/*.test.js\"",
+    "test": "tsc -p tsconfig.test.json && cd build-test && node --test",
     "test:live": "npm run build && node test/live/run.mjs"
   },
   "keywords": ["mcp", "abb", "robotstudio", "rws", "robot-web-services", "pc-sdk", "rapid", "irc5", "omnicore"],

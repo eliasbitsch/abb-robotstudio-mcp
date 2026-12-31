@@ -2,3 +2,5 @@
 * text=auto eol=lf
 *.rspak binary
 *.dll binary
+# GitHub counts a .ts file with a node shebang as JavaScript.
+*.ts linguist-language=TypeScript

@@ -1,5 +1,21 @@
 # Changelog
 
+## 3.0.2
+
+Covered by unit tests with a stub controller; not yet run through the live suite.
+
+### Fixed
+
+- `rws_write_module` left a new module on the controller when the check after loading it failed
+  (an event-log timeout, for instance). It now restores the previous version.
+- `rws_write_module` reads a restored module back before it says the previous version was restored.
+- `rs_write_module` could report success for a broken module when the version it replaced had an
+  error at the same line and column.
+- `rws_write_file` refuses damaged base64 instead of writing whatever could be decoded.
+- The live test suite stops before starting RAPID if a program pointer is not at its test loop, and
+  before a P-start if a program module would be lost.
+- Updated dependencies with known vulnerabilities.
+
 ## 3.0.1
 
 Fixes, verified against RobotWare 6.16 and 7.21 virtual controllers (`npm run test:live`).
